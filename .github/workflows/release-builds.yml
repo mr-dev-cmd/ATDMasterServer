@@ -18,7 +18,11 @@ jobs:
       - name: Build release executable
         run: cmake --build build --config Release --parallel
       - name: Package executable
-        run: Compress-Archive -Path build/Release/ATDMasterServer.exe -DestinationPath ATDMasterServer-windows-x64.zip
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build -Filter ATDMasterServer.exe -File -Recurse | Select-Object -First 1
+          if ($null -eq $exe) { throw "ATDMasterServer.exe was not found under build/" }
+          Compress-Archive -Path $exe.FullName -DestinationPath ATDMasterServer-windows-x64.zip
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
