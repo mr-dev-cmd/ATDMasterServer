@@ -66,6 +66,10 @@ public:
 	/// \param[in] maxEntries The maximum number of simultaneous forwarding entries. Defaults to 64 (32 connections)
 	void SetMaxForwardEntries(unsigned short maxEntries);
 
+	/// Restricts relay sockets to an inclusive UDP port range. A range of 0,0 restores OS-assigned ports.
+	/// Configure before handling forwarding requests.
+	void SetPortRange(unsigned short firstPort, unsigned short lastPort);
+
 	/// \return The \a maxEntries parameter passed to SetMaxForwardEntries(), or the default if it was never called
 	int GetMaxForwardEntries(void) const;
 
@@ -148,6 +152,8 @@ protected:
 //	SimpleMutex forwardListNotUpdatedMutex;
 
 	unsigned short maxForwardEntries;
+	unsigned short firstForwardingPort;
+	unsigned short lastForwardingPort;
 	RakNet::LocklessUint32_t isRunning, threadRunning;
 
 };

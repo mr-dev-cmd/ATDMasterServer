@@ -22,6 +22,7 @@
 #include "SocketDefines.h"
 #include "VitaIncludes.h"
 #include "errno.h"
+#include <stdio.h>
 
 #ifndef INVALID_SOCKET
 #define INVALID_SOCKET -1
@@ -54,6 +55,8 @@ UDPForwarder::UDPForwarder()
 #endif
 
 	maxForwardEntries=DEFAULT_MAX_FORWARD_ENTRIES;
+	firstForwardingPort=0;
+	lastForwardingPort=0;
 	nextInputId=0;
 	startForwardingInput.SetPageSize(sizeof(StartForwardingInputStruct)*16);
 	stopForwardingCommands.SetPageSize(sizeof(StopForwardingStruct)*16);
@@ -106,6 +109,15 @@ void UDPForwarder::SetMaxForwardEntries(unsigned short maxEntries)
 {
 	RakAssert(maxEntries>0 && maxEntries<65535/2);
 	maxForwardEntries=maxEntries;
+}
+void UDPForwarder::SetPortRange(unsigned short firstPort, unsigned short lastPort)
+{
+	RakAssert((firstPort==0 && lastPort==0) || (firstPort!=0 && firstPort<=lastPort));
+	if ((firstPort==0 && lastPort==0) || (firstPort!=0 && firstPort<=lastPort))
+	{
+		firstForwardingPort=firstPort;
+		lastForwardingPort=lastPort;
+	}
 }
 int UDPForwarder::GetMaxForwardEntries(void) const
 {
@@ -452,7 +464,7 @@ void UDPForwarder::UpdateUDPForwarder(void)
 				fe->timeoutOnNoDataMS=sfis->timeoutOnNoDataMS;
 
 #if RAKNET_SUPPORT_IPV6!=1
-				fe->socket = socket__( AF_INET, SOCK_DGRAM, 0 );
+				memset(&listenerSocketAddress, 0, sizeof(listenerSocketAddress));
 				listenerSocketAddress.sin_family = AF_INET;
 				if (sfis->forceHostAddress.IsEmpty()==false)
 				{
@@ -468,15 +480,26 @@ void UDPForwarder::UpdateUDPForwarder(void)
 				{
 					listenerSocketAddress.sin_addr.s_addr = INADDR_ANY;
 				}
-				int ret = bind__( fe->socket, ( struct sockaddr * ) & listenerSocketAddress, sizeof( listenerSocketAddress ) );
-				if (ret==-1)
+				const unsigned int attempts = firstForwardingPort == 0 ? 1 : (unsigned int)lastForwardingPort - firstForwardingPort + 1;
+				for (unsigned int portIndex=0; portIndex<attempts; ++portIndex)
+				{
+					const unsigned short port = firstForwardingPort == 0 ? 0 : (unsigned short)(firstForwardingPort + portIndex);
+					fe->socket = socket__( AF_INET, SOCK_DGRAM, 0 );
+					if (fe->socket == INVALID_SOCKET)
+						continue;
+					listenerSocketAddress.sin_port = htons(port);
+					if (bind__( fe->socket, ( struct sockaddr * ) & listenerSocketAddress, sizeof( listenerSocketAddress ) ) == 0)
+					{
+						sfos.result=UDPFORWARDER_SUCCESS;
+						break;
+					}
+					closesocket__(fe->socket);
+					fe->socket=INVALID_SOCKET;
+				}
+				if (sfos.result!=UDPFORWARDER_SUCCESS)
 				{
 					RakNet::OP_DELETE(fe,_FILE_AND_LINE_);
 					sfos.result=UDPFORWARDER_BIND_FAILED;
-				}
-				else
-				{
-					sfos.result=UDPFORWARDER_SUCCESS;
 				}
 
 #else // RAKNET_SUPPORT_IPV6==1
@@ -487,29 +510,28 @@ void UDPForwarder::UpdateUDPForwarder(void)
 				hints.ai_flags = AI_PASSIVE;     // fill in my IP for me
 				struct addrinfo *servinfo=0, *aip;  // will point to the results
 
-				if (sfis->forceHostAddress.IsEmpty() || sfis->forceHostAddress=="UNASSIGNED_SYSTEM_ADDRESS")
-					getaddrinfo(0, "0", &hints, &servinfo);
-				else
-					getaddrinfo(sfis->forceHostAddress.C_String(), "0", &hints, &servinfo);
-
-				for (aip = servinfo; aip != NULL; aip = aip->ai_next)
+				const unsigned int attempts = firstForwardingPort == 0 ? 1 : (unsigned int)lastForwardingPort - firstForwardingPort + 1;
+				for (unsigned int portIndex=0; portIndex<attempts && fe->socket==INVALID_SOCKET; ++portIndex)
 				{
-					// Open socket. The address type depends on what
-					// getaddrinfo() gave us.
-					fe->socket = socket__(aip->ai_family, aip->ai_socktype, aip->ai_protocol);
-					if (fe->socket != INVALID_SOCKET)
+					char service[6];
+					const unsigned short port = firstForwardingPort == 0 ? 0 : (unsigned short)(firstForwardingPort + portIndex);
+					snprintf(service, sizeof(service), "%u", (unsigned int)port);
+					if (sfis->forceHostAddress.IsEmpty() || sfis->forceHostAddress=="UNASSIGNED_SYSTEM_ADDRESS")
+						getaddrinfo(0, service, &hints, &servinfo);
+					else
+						getaddrinfo(sfis->forceHostAddress.C_String(), service, &hints, &servinfo);
+
+					for (aip = servinfo; aip != NULL; aip = aip->ai_next)
 					{
-						int ret = bind__( fe->socket, aip->ai_addr, (int) aip->ai_addrlen );
-						if (ret>=0)
-						{
+						fe->socket = socket__(aip->ai_family, aip->ai_socktype, aip->ai_protocol);
+						if (fe->socket != INVALID_SOCKET && bind__(fe->socket, aip->ai_addr, (int)aip->ai_addrlen) >= 0)
 							break;
-						}
-						else
-						{
+						if (fe->socket != INVALID_SOCKET)
 							closesocket__(fe->socket);
-							fe->socket=INVALID_SOCKET;
-						}
+						fe->socket=INVALID_SOCKET;
 					}
+					if (servinfo != 0) freeaddrinfo(servinfo);
+					servinfo=0;
 				}
 
 				if (fe->socket==INVALID_SOCKET)

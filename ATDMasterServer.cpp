@@ -2,6 +2,7 @@
 #include <thread>
 
 #include "RakPeerInterface.h"
+#include "RakSleep.h"
 #include "stdafx.h"
 #include "NATServer.h"
 #include "ServerBrowser.h"
@@ -27,12 +28,16 @@ int main()
 	SocketDescriptor sd(SocketDescriptor(SERVER_BROWSER_PORT, nullptr));
 	StartupResult hres = rakPeer->Startup(8096, &sd, 1);
 	if (hres != RAKNET_STARTED) {
-		printf("Error while starting the server! Reason: %d\n", hres);
+		printf("Error while starting the server on port %d! RakNet error: %d\n", SERVER_BROWSER_PORT, hres);
 		//__debugbreak();
 		return -1;
 	}
 
-	nat->StartServer();
+	if (!nat->StartServer()) {
+		rakPeer->Shutdown(100);
+		RakPeerInterface::DestroyInstance(rakPeer);
+		return -1;
+	}
 	browser->StartServer();
 	view->StartServer();
 
@@ -48,5 +53,6 @@ int main()
 
 	while(true) {
 		browser->ProcessMessages();
+		RakSleep(1);
 	}
 }

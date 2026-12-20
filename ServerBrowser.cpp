@@ -82,14 +82,8 @@ struct ATDRoomsCallbacks : public RakNet::RoomsCallback {
 ServerBrowser::ServerBrowser(RakNet::RakPeerInterface* rakPeer) : m_rakPeer(rakPeer), m_server(new RoomsPlugin()) { }
 
 ServerBrowser::~ServerBrowser() {
-	if (m_rakPeer->IsActive()) {
-		m_rakPeer->Shutdown(100);
-	}
-
 	m_rakPeer->DetachPlugin(m_server);
 	delete m_server;
-	
-	RakPeerInterface::DestroyInstance(m_rakPeer);
 
 	delete m_sampleCallbacks;
 }

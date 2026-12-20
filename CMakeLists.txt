@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16.0 FATAL_ERROR)
 
 set(CMAKE_SYSTEM_VERSION 10.0 CACHE STRING "" FORCE)
 
-project(ATDMasterServer CXX)
+project(ATDMasterServer C CXX)
 
 ################################################################################
 # Set target arch type if empty. Visual studio solution generator provides it.
@@ -416,7 +416,7 @@ set(Lib__rooms
 source_group("Lib\\rooms" FILES ${Lib__rooms})
 
 set(Lib__mongoose
-    "libs/mongoose/mongoose.cpp"
+    "libs/mongoose/mongoose.c"
     "libs/mongoose/mongoose.h"
 )
 source_group("Lib\\mongoose" FILES ${Lib__mongoose})
@@ -433,6 +433,7 @@ set(ALL_FILES
     ${Include}
     ${Lib__raknet}
     ${Lib__rooms}
+    ${Lib__mongoose}
     ${Source}
 )
 

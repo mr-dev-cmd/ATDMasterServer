@@ -3,8 +3,10 @@
 #include "NATServer.h"
 
 #include <thread>
+#include <cstdlib>
 
 #include "RakPeerInterface.h"
+#include "GetTime.h"
 #include "NatPunchthroughServer.h"
 #include "UDPProxyCoordinator.h"
 #include "UDPProxyServer.h"
@@ -41,19 +43,22 @@ public:
 NATServer::NATServer(RakNet::RakPeerInterface* rakPeer) : rakPeer(rakPeer), nat(new ExNatPunchthroughServer()), udpCoordinator(new UDPProxyCoordinator()), udpServer(new UDPProxyServer) {}
 
 NATServer::~NATServer() {
-	if(rakPeer->IsActive()) {
-		rakPeer->Shutdown(100);
-	}
-
 	rakPeer->DetachPlugin(udpCoordinator);
 	rakPeer->DetachPlugin(nat);
 	NatPunchthroughServer::DestroyInstance(nat);
 	UDPProxyCoordinator::DestroyInstance(udpCoordinator);
 
-	RakPeerInterface::DestroyInstance(rakPeer);
+	if (rakPeerUDP != nullptr) {
+		rakPeerUDP->DetachPlugin(udpServer);
+		if (rakPeerUDP->IsActive()) {
+			rakPeerUDP->Shutdown(100);
+		}
+		RakPeerInterface::DestroyInstance(rakPeerUDP);
+	}
+	UDPProxyServer::DestroyInstance(udpServer);
 }
 
-void NATServer::StartServer() {
+bool NATServer::StartServer() {
 
 	V_LOG("- Starting NAT & UDP Server...\n");
 	
@@ -67,70 +72,56 @@ void NATServer::StartServer() {
 	SocketDescriptor sd(SocketDescriptor(UDP_SERVER_PORT, nullptr));
 	rakPeerUDP = RakPeerInterface::GetInstance();
 
+	udpServer->udpForwarder.SetPortRange(UDP_FORWARDING_PORT_FIRST, UDP_FORWARDING_PORT_LAST);
+	const char* publicIP = std::getenv("ATD_UDP_PROXY_PUBLIC_IP");
+	if (publicIP != nullptr && publicIP[0] != '\0') {
+		udpServer->SetServerPublicIP(publicIP);
+		E_LOG("[NAT] UDP proxy will advertise %s with ports %u-%u.\n", publicIP,
+			UDP_FORWARDING_PORT_FIRST, UDP_FORWARDING_PORT_LAST);
+	} else {
+		E_LOG("[NAT] ATD_UDP_PROXY_PUBLIC_IP is unset; proxy may advertise an unreachable address.\n");
+	}
 	udpServer->SetResultHandler(new UDPProxyHandler());
 	rakPeerUDP->AttachPlugin(udpServer);
-	StartupResult hres = rakPeerUDP->Startup(8096, &sd, 1);
+	const StartupResult hres = rakPeerUDP->Startup(8096, &sd, 1);
+	if (hres != RAKNET_STARTED) {
+		E_LOG("[NAT] Failed to start UDP proxy peer on port %d. RakNet error: %d\n", UDP_SERVER_PORT, hres);
+		return false;
+	}
+	return true;
 }
 
 unsigned int NATServer::GetConnectedUser() const {
 	return this->nat->GetConnectedUserCount();
 }
 
-int CheckConnectionPacket(Packet* p) {
-	switch(p->data[0]) {
-	case ID_CONNECTION_REQUEST_ACCEPTED:
-		{ // Send our ID to server so that others can connect to us
-			return 1;
-		}
-	case ID_CONNECTION_ATTEMPT_FAILED:
-	case ID_REMOTE_SYSTEM_REQUIRES_PUBLIC_KEY:
-	case ID_OUR_SYSTEM_REQUIRES_SECURITY:
-	case ID_PUBLIC_KEY_MISMATCH:
-	case ID_INVALID_PASSWORD:
-	case ID_CONNECTION_BANNED:
-	case ID_INCOMPATIBLE_PROTOCOL_VERSION:
-	case ID_NO_FREE_INCOMING_CONNECTIONS:
-	case ID_IP_RECENTLY_CONNECTED:
-		V_LOG("Connect(..) failed! Reason: %d", p->data[0]);
-		return 0;
-	case ID_ALREADY_CONNECTED:
-		return 0;
-	default:
-		return 2;
-	}
-}
-
-
-bool AwaitConnection(RakPeerInterface* peerInterface) {
-	while(true) {
-		Packet* p = peerInterface->Receive();
-		if(p == nullptr)
-			continue;
-
-		const int result = CheckConnectionPacket(p);
-
-		if(result == 2) {
-			peerInterface->PushBackPacket(p, false);
-		} else {
-			peerInterface->DeallocatePacket(p);
-			return result == 1;
-		}
-	}
-}
-
 void NATServer::ProcessMessages() {
-	if(!this->hasUDPLoggedIn) {
-		SystemAddress coordinator_address = rakPeer->GetInternalID(UNASSIGNED_SYSTEM_ADDRESS);
-		rakPeerUDP->Connect(coordinator_address.ToString(false), coordinator_address.GetPort(), nullptr, 0);
-		if(!AwaitConnection(rakPeerUDP)) {
-			throw;
+	if (!hasUDPLoggedIn && !udpConnectStarted && RakNet::GetTimeMS() >= nextUDPConnectAttempt) {
+		const unsigned short coordinatorPort = rakPeer->GetInternalID(UNASSIGNED_SYSTEM_ADDRESS).GetPort();
+		const SystemAddress coordinatorAddress("127.0.0.1", coordinatorPort);
+		const ConnectionAttemptResult result = rakPeerUDP->Connect(
+			coordinatorAddress.ToString(false), coordinatorAddress.GetPort(), nullptr, 0);
+		if (result == CONNECTION_ATTEMPT_STARTED) {
+			udpConnectStarted = true;
+		} else {
+			E_LOG("[NAT] Could not start connection to UDP coordinator. RakNet result: %d\n", result);
+			nextUDPConnectAttempt = RakNet::GetTimeMS() + 5000;
 		}
-		udpServer->LoginToCoordinator(COORDINATOR_PASSWORD, coordinator_address);
-		this->hasUDPLoggedIn = true;
 	}
 
-	Packet* packet = rakPeerUDP->Receive();
-	if(packet) {
+	Packet* packet = nullptr;
+	while ((packet = rakPeerUDP->Receive()) != nullptr) {
+		if (!hasUDPLoggedIn && packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED) {
+			const unsigned short coordinatorPort = rakPeer->GetInternalID(UNASSIGNED_SYSTEM_ADDRESS).GetPort();
+			const SystemAddress coordinatorAddress("127.0.0.1", coordinatorPort);
+			if (udpServer->LoginToCoordinator(COORDINATOR_PASSWORD, coordinatorAddress)) {
+				hasUDPLoggedIn = true;
+			}
+		} else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED) {
+			E_LOG("[NAT] Connection to UDP coordinator failed; retrying in 5 seconds.\n");
+			udpConnectStarted = false;
+			nextUDPConnectAttempt = RakNet::GetTimeMS() + 5000;
+		}
 		rakPeerUDP->DeallocatePacket(packet);
 	}
 }

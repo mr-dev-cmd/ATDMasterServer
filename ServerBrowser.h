@@ -9,10 +9,11 @@ namespace RakNet {
 
 class ServerBrowser {
 private:
+	// Borrowed from the application; ServerBrowser does not own this peer.
 	RakNet::RakPeerInterface* m_rakPeer = nullptr;
 	RakNet::RoomsPlugin* m_server = nullptr;
 	
-	ATDRoomsCallbacks* m_sampleCallbacks;
+	ATDRoomsCallbacks* m_sampleCallbacks = nullptr;
 
 protected:
 	friend ATDRoomsCallbacks;
