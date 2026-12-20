@@ -609,8 +609,7 @@ endif()
 ################################################################################
 # Dependencies
 ################################################################################
-set(ADDITIONAL_LIBRARY_DEPENDENCIES
-    "pthread"
-)
-target_link_libraries(${PROJECT_NAME} PRIVATE "${ADDITIONAL_LIBRARY_DEPENDENCIES}")
+if(NOT WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE pthread)
+endif()
 
