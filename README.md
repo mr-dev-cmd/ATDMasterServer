@@ -1,48 +1,71 @@
 # ATD Master Server
 
-Ein früher Prototyp eines RakNet-Masterservers für Airline Tycoon Deluxe. Er
-verwaltet Spielräume und Anmeldungen, bietet NAT-Punchthrough/UDP-Proxy-Dienste
-an und stellt einige Statusdaten über eine kleine HTTP-API bereit. Das
-Spielgeschehen selbst wird nicht vom Masterserver ausgeführt.
+An early RakNet master server prototype for Airline Tycoon Deluxe. It manages
+game rooms and registrations, provides NAT punchthrough and UDP proxy services,
+and exposes some status data through a small HTTP API. The game itself is not
+run by the master server.
 
-## Dienste und Ports
+## Services and ports
 
-| Dienst | Port | Zweck |
+| Service | Port | Purpose |
 | --- | ---: | --- |
-| RakNet Server Browser | UDP 61013 | Spieler anmelden und Räume verwalten |
-| NAT Punchthrough/Koordinator | UDP 61013 | RakNet NAT- und UDP-Proxy-Koordination |
-| UDP Proxy-Steuerung | UDP 61014 | Anmeldung des Proxy-Dienstes beim Koordinator |
-| UDP Relay-Sockets | UDP 62000–62063 | Fester Portbereich für weitergeleitete Spielpakete |
-| HTTP API | TCP 8000 | Statusdaten für Browser/Monitoring abfragen |
+| RakNet server browser | UDP 61013 | Register players and manage rooms |
+| NAT punchthrough/coordinator | UDP 61013 | RakNet NAT and UDP proxy coordination |
+| UDP proxy control | UDP 61014 | Register the proxy service with the coordinator |
+| UDP relay sockets | UDP 62000–62063 | Fixed port range for forwarded game packets |
+| HTTP API | TCP 8000 | Retrieve status data for browsers or monitoring |
 
-Der HTTP-Server lauscht derzeit auf `0.0.0.0:8000`.
+The HTTP server currently listens on `0.0.0.0:8000`.
 
-## HTTP-Endpunkte
+## HTTP endpoints
 
-| Pfad | Inhalt |
+| Path | Content |
 | --- | --- |
-| `/api/v1/nat/users` | Zahl der NAT-Punchthrough-Nutzer |
-| `/api/v1/browser/users` | Nutzer, die bereits in einem Raum sind |
-| `/api/v1/browser/rooms` | Räume und deren Mitglieder |
-| `/api/v1/browser/history/rooms` | Zähler erfolgreicher Raumerstellungen seit Programmstart |
-| `/api/v1/browser/history/users` | Zähler erfolgreicher Anmeldungen seit Programmstart |
+| `/api/v1/nat/users` | Number of NAT punchthrough users |
+| `/api/v1/browser/users` | Users who have joined a room |
+| `/api/v1/browser/rooms` | Rooms and their members |
+| `/api/v1/browser/history/rooms` | Successful room creations since startup |
+| `/api/v1/browser/history/users` | Successful user registrations since startup |
 
-Beispiel: `http://localhost:8000/api/v1/browser/rooms`
+Example: `http://localhost:8000/api/v1/browser/rooms`
 
-Es gibt aktuell keine HTML-Webseite; die WebView-Komponente ist ausschließlich
-ein HTTP-Endpunkt für Statusdaten.
+There is currently no HTML page; the WebView component only provides HTTP
+endpoints for status data.
 
-Für Verbindungen aus dem Internet müssen UDP 61013, UDP 61014 und UDP
-62000–62063 an den Server weitergeleitet und in der Firewall freigegeben sein.
-TCP 8000 ist nur für externen Zugriff auf die Status-API erforderlich.
-Der Prozess muss außerdem die Umgebungsvariable `ATD_UDP_PROXY_PUBLIC_IP` auf
-die von den Clients erreichbare Adresse des Servers setzen (öffentliche IP bei
-Internet-Clients, LAN-IP bei rein lokalen Clients). Ohne diese Angabe kann der
-Koordinator bei einer Loopback-Anmeldung `127.0.0.1` als Relay-Adresse melden.
+For connections from the internet, forward UDP ports 61013, 61014, and
+62000–62063 to the server and allow them through the firewall. TCP port 8000 is
+only required for external access to the status API. The process must also set
+the `ATD_UDP_PROXY_PUBLIC_IP` environment variable to an address reachable by
+the clients (the public IP for internet clients, or the LAN IP for local
+clients). Without this setting, the coordinator may report `127.0.0.1` as the
+relay address when a client registers over loopback.
 
-## Entwicklungsstand
+## Linux: build and run
 
-Das Projekt ist ein unfertiges Gerüst. RakNet und Mongoose liegen als
-eingebundene Quelltexte unter `libs/`. Die Projektdateien für CMake und Visual
-Studio befinden sich im Projektverzeichnis. Netzwerkablauf, Fehlerbehandlung,
-API-Ausgabe und Produktionskonfiguration benötigen weitere Arbeit.
+You need CMake, GCC/G++, and GNU Make. On Debian or Ubuntu, install them with:
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake
+```
+
+Run the following commands from the project directory. CMake creates the build
+files in `build/` and compiles the server:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=DebugLinux \
+  -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+cmake --build build --config DebugLinux --parallel
+```
+
+Before starting the server, set `ATD_UDP_PROXY_PUBLIC_IP` to an address that
+clients can use to reach it. For a local test, `127.0.0.1` is sufficient:
+
+```sh
+ATD_UDP_PROXY_PUBLIC_IP=127.0.0.1 ./build/ATDMasterServer
+```
+
+For LAN or internet clients, use the appropriate LAN or public IP address
+instead. The server runs in the foreground; press `Ctrl+C` to stop it. The
+status API is then available at
+`http://localhost:8000/api/v1/browser/rooms`.
